@@ -1,4 +1,8 @@
 {
+  "0.3.6": [
+    "A dish already in Own products with a different portion (e.g. after a calorie change) no longer stops the import: the new portion is saved as a separate product and sent automatically.",
+    "Older portions stay untouched, so past diary days keep their values. A product with the same name and portion is reused, also when it was saved from another browser."
+  ],
   "0.3.5": [
     "Updates now come from the new script library at piscuj.github.io/userscript-library. Install once from there; your settings are kept.",
     "Update all on the library page opens only the scripts that need an update."

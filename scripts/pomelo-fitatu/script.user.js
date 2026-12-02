@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pomelo to Fitatu
 // @namespace    local.pomelo-fitatu
-// @version      0.3.5
+// @version      0.3.6
 // @description  Copy Pomelo meals, nutrition and ingredients to the matching Fitatu diary date.
 // @updateURL    https://piscuj.github.io/userscript-library/scripts/pomelo-fitatu/script.meta.js
 // @downloadURL  https://piscuj.github.io/userscript-library/scripts/pomelo-fitatu/script.user.js
@@ -159,11 +159,11 @@ function createControlReporter(config, env) {
   return {onLibrary,observe,scope,valid,write,record,invalidate,snapshot,intervals,start,flush:()=>queue};
 }
 
-const cc=createControlReporter({"id":"pomelo-fitatu","version":"0.3.5","old":"0.2.6","services":["pomelo","fitatu"]},typeof window==='undefined'?globalThis:{Date,crypto:window.crypto,navigator:window.navigator,location:window.location,document:window.document,window,pageWindow:typeof unsafeWindow==='object'?unsafeWindow:window,addEventListener:window.addEventListener.bind(window),postMessage:window.postMessage.bind(window),setInterval:window.setInterval.bind(window),GM:typeof GM==='object'?GM:undefined,GM_info:typeof GM_info==='object'?GM_info:undefined,GM_getValue:typeof GM_getValue==='function'?GM_getValue:undefined,GM_setValue:typeof GM_setValue==='function'?GM_setValue:undefined});
+const cc=createControlReporter({"id":"pomelo-fitatu","version":"0.3.6","old":"0.2.6","services":["pomelo","fitatu"]},typeof window==='undefined'?globalThis:{Date,crypto:window.crypto,navigator:window.navigator,location:window.location,document:window.document,window,pageWindow:typeof unsafeWindow==='object'?unsafeWindow:window,addEventListener:window.addEventListener.bind(window),postMessage:window.postMessage.bind(window),setInterval:window.setInterval.bind(window),GM:typeof GM==='object'?GM:undefined,GM_info:typeof GM_info==='object'?GM_info:undefined,GM_getValue:typeof GM_getValue==='function'?GM_getValue:undefined,GM_setValue:typeof GM_setValue==='function'?GM_setValue:undefined});
 if(cc.onLibrary())return;
 (async function () {
   'use strict';
-  const VERSION='0.3.5', STORE='pomelo-fitatu-state-v1', REGISTRY='pomelo-fitatu-products-v1', DAY_PREFIX='pomelo-fitatu-day-v1:';
+  const VERSION='0.3.6', STORE='pomelo-fitatu-state-v1', REGISTRY='pomelo-fitatu-products-v1', DAY_PREFIX='pomelo-fitatu-day-v1:';
   const MAP={'Śniadanie':'Śniadanie','II Śniadanie':'II śniadanie','Obiad':'Lunch','Podwieczorek':'Podwieczorek','Kolacja':'Kolacja'};
   const norm=s=>String(s??'').replace(/\s+/g,' ').trim();
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -216,6 +216,19 @@ if(cc.onLibrary())return;
     return d;
   }
   const fingerprint=d=>JSON.stringify([d.name,d.kcal,d.fat,d.carbs,d.protein,d.ingredients]);
+  // Own-product rows read "Name (Pomelo)" and "1 × opakowanie (604.3 g)". The
+  // package weight equals the dish kcal, so it tells portion versions apart.
+  function packageGrams(description){
+    const match=norm(description).match(/1\s*×\s*(?:package|opakowanie)\s*\(([\d.,]+)\s*g\)/i);
+    return match?Number(match[1].replace(',','.')):null;
+  }
+  function chooseOwnProduct(rows,d){
+    const title=`${norm(d.name)} (Pomelo)`.toLocaleLowerCase('pl');
+    const same=rows.filter(r=>norm(r.title).toLocaleLowerCase('pl')===title);
+    if(same.some(r=>packageGrams(r.description)===null))return {error:'An own product with this name has an unreadable portion. Review it manually; the script will not guess.'};
+    const index=rows.findIndex(r=>same.includes(r)&&Math.abs(packageGrams(r.description)-d.kcal)<=0.051);
+    return {index,versions:same.length};
+  }
   const isPomelo=location.hostname==='konto.pomelo.com.pl';
   const ccService=isPomelo?'pomelo':'fitatu';
   cc.observe(ccService,null);
@@ -566,16 +579,22 @@ if(cc.onLibrary())return;
     clickText(['Own','Własne']);
     const search=all('input').find(e=>e.type==='text'||e.type==='search');if(!search)throw Error('Search field missing');
     setField(search,d.name);await pause(1800);
-    const existing=all('p,span,div').filter(e=>!e.children.length&&norm(e.textContent)===`${d.name} (Pomelo)`)[0]
-      ||all('p,span,div').filter(e=>norm(e.textContent).startsWith(`${d.name} (Pomelo)`)&&!Array.from(e.children).some(c=>norm(c.textContent).startsWith(`${d.name} (Pomelo)`)))[0];
+    const rows=all('.search-item').map(element=>{const title=element.querySelector('.search-item__title span')||element.querySelector('.search-item__title');return {element:title||element,title:text(title||element),description:text(element.querySelector('.search-item__description')||element)};});
+    if(!rows.length&&all('p,span,div').some(e=>norm(e.textContent).startsWith(`${d.name} (Pomelo)`)))throw Error('Fitatu’s own-product list changed. Review it manually; the script will not create a duplicate.');
+    const choice=chooseOwnProduct(rows,d);if(choice.error)throw Error(choice.error);
     const record=registry[fingerprint(d)];
-    if(existing){
-      if(!record?.id)throw Error('An existing own product has this name. Review it manually; the script will not create a duplicate.');
-      existing.click();await until(()=>location.pathname.includes('/product/'),'saved product');
-      const id=location.pathname.match(/\/product\/(\d+)/)?.[1];if(id!==record.id)throw Error('A different same-name product opened');
+    if(choice.index>=0){
+      // Same name and the same portion: reuse it. A product saved from another
+      // browser has no registry record yet, so adopt it once its ID is known.
+      rows[choice.index].element.click();await until(()=>location.pathname.includes('/product/'),'saved product');
+      const id=location.pathname.match(/\/product\/(\d+)/)?.[1];if(!id||(record?.id&&id!==record.id))throw Error('A different same-name product opened');
+      if(!record?.id){registry[fingerprint(d)]={id};await GM.setValue(REGISTRY,registry);}
       state.active.productId=id;state.active.existing=true;await phase('saving existing product');await commitProduct();return;
     }
     if(record?.id)throw Error('A previously saved product was not found. Check Own products manually.');
+    // Older versions with a different portion stay untouched, so past diary
+    // days keep their values. This portion gets its own product.
+    if(choice.versions)state.notice=`New portion (${d.kcal} kcal): saving a separate product.`;
     clickText(['New product','Nowy produkt']);
     await until(()=>location.pathname.includes('/new-product/')&&all('input[type="number"]').length===9,'new product form');
     await fillProduct(d);await phase('saving product');await commitProduct();
