@@ -1,4 +1,8 @@
 {
+  "0.3.8": [
+    "Type the dish name into the Own products search field. Right after switching tabs the general search field was still on the page, so the name was lost and the default Own list was read instead.",
+    "Read the results only after Fitatu has answered the search for that exact name."
+  ],
   "0.3.7": [
     "Wait for Fitatu’s own-product search to finish before reading it. A slow search showed the previous list, so an existing product was reported as missing (and could have been created twice).",
     "If the search never updates, the import stops instead of guessing."

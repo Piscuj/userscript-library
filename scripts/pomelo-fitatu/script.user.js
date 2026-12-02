@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pomelo to Fitatu
 // @namespace    local.pomelo-fitatu
-// @version      0.3.7
+// @version      0.3.8
 // @description  Copy Pomelo meals, nutrition and ingredients to the matching Fitatu diary date.
 // @updateURL    https://piscuj.github.io/userscript-library/scripts/pomelo-fitatu/script.meta.js
 // @downloadURL  https://piscuj.github.io/userscript-library/scripts/pomelo-fitatu/script.user.js
@@ -159,11 +159,11 @@ function createControlReporter(config, env) {
   return {onLibrary,observe,scope,valid,write,record,invalidate,snapshot,intervals,start,flush:()=>queue};
 }
 
-const cc=createControlReporter({"id":"pomelo-fitatu","version":"0.3.7","old":"0.2.6","services":["pomelo","fitatu"]},typeof window==='undefined'?globalThis:{Date,crypto:window.crypto,navigator:window.navigator,location:window.location,document:window.document,window,pageWindow:typeof unsafeWindow==='object'?unsafeWindow:window,addEventListener:window.addEventListener.bind(window),postMessage:window.postMessage.bind(window),setInterval:window.setInterval.bind(window),GM:typeof GM==='object'?GM:undefined,GM_info:typeof GM_info==='object'?GM_info:undefined,GM_getValue:typeof GM_getValue==='function'?GM_getValue:undefined,GM_setValue:typeof GM_setValue==='function'?GM_setValue:undefined});
+const cc=createControlReporter({"id":"pomelo-fitatu","version":"0.3.8","old":"0.2.6","services":["pomelo","fitatu"]},typeof window==='undefined'?globalThis:{Date,crypto:window.crypto,navigator:window.navigator,location:window.location,document:window.document,window,pageWindow:typeof unsafeWindow==='object'?unsafeWindow:window,addEventListener:window.addEventListener.bind(window),postMessage:window.postMessage.bind(window),setInterval:window.setInterval.bind(window),GM:typeof GM==='object'?GM:undefined,GM_info:typeof GM_info==='object'?GM_info:undefined,GM_getValue:typeof GM_getValue==='function'?GM_getValue:undefined,GM_setValue:typeof GM_setValue==='function'?GM_setValue:undefined});
 if(cc.onLibrary())return;
 (async function () {
   'use strict';
-  const VERSION='0.3.7', STORE='pomelo-fitatu-state-v1', REGISTRY='pomelo-fitatu-products-v1', DAY_PREFIX='pomelo-fitatu-day-v1:';
+  const VERSION='0.3.8', STORE='pomelo-fitatu-state-v1', REGISTRY='pomelo-fitatu-products-v1', DAY_PREFIX='pomelo-fitatu-day-v1:';
   const MAP={'Śniadanie':'Śniadanie','II Śniadanie':'II śniadanie','Obiad':'Lunch','Podwieczorek':'Podwieczorek','Kolacja':'Kolacja'};
   const norm=s=>String(s??'').replace(/\s+/g,' ').trim();
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -228,6 +228,14 @@ if(cc.onLibrary())return;
     if(same.some(r=>packageGrams(r.description)===null))return {error:'An own product with this name has an unreadable portion. Review it manually; the script will not guess.'};
     const index=rows.findIndex(r=>same.includes(r)&&Math.abs(packageGrams(r.description)-d.kcal)<=0.051);
     return {index,versions:same.length};
+  }
+  // True once Fitatu's Own products search for exactly this name has answered
+  // (resource entries are recorded when a response completes).
+  function searchResponded(entries,name,since){
+    return entries.some(e=>{
+      if(e.startTime<since||!/\/api\/search\/food\/user\//.test(e.name))return false;
+      try{return norm(new URL(e.name).searchParams.get('phrase'))===norm(name);}catch{return false;}
+    });
   }
   // Fitatu keeps the previous list on screen while a search loads. Wait until
   // the list differs from `previous`, the loader is done and the rows hold still.
@@ -588,12 +596,21 @@ if(cc.onLibrary())return;
     if(params.get('date')!==d.date||!params.get('meal'))throw Error('Fitatu opened a different date');
     state.active.meal=params.get('meal');await save();
     clickText(['Own','Własne']);
-    const search=all('input').find(e=>e.type==='text'||e.type==='search');if(!search)throw Error('Search field missing');
+    // Right after the click the general search page and its field are still
+    // mounted; a name typed there is lost when Own products replaces the page.
+    const search=await until(()=>location.pathname==='/app/ownSearch'&&all('.page-own-search__input input').find(e=>e.type==='text'||e.type==='search'),'Own products search field');
     const readRows=()=>all('.search-item').map(element=>{const title=element.querySelector('.search-item__title span')||element.querySelector('.search-item__title');return {element:title||element,title:text(title||element),description:text(element.querySelector('.search-item__description')||element)};});
     const loading=()=>{const bar=document.querySelector('.js--progress-loader-bar');return !!bar&&bar.classList.contains('progress-loader__bar--animation-start')&&!bar.classList.contains('progress-loader__bar--animation-finish');};
-    const before=await settledList(readRows,loading);
-    setField(search,d.name);
-    const {rows}=await settledList(readRows,loading,before.signature);
+    await settledList(readRows,loading); // the default Own list must land before the search, not after it
+    // Watch responses directly: the resource buffer can be full on a long session.
+    const responses=[],since=performance.now();
+    const observer=typeof PerformanceObserver==='function'?new PerformanceObserver(list=>responses.push(...list.getEntries())):null;
+    try{
+      observer?.observe({type:'resource'});
+      setField(search,d.name);
+      await until(()=>search.isConnected&&searchResponded([...responses,...performance.getEntriesByType('resource')],d.name,since),'Fitatu to search Own products for '+d.name,20000);
+    }finally{observer?.disconnect();}
+    const {rows}=await settledList(readRows,loading,undefined,700);
     if(!rows.length&&all('p,span,div').some(e=>norm(e.textContent).startsWith(`${d.name} (Pomelo)`)))throw Error('Fitatu’s own-product list changed. Review it manually; the script will not create a duplicate.');
     const choice=chooseOwnProduct(rows,d);if(choice.error)throw Error(choice.error);
     const record=registry[fingerprint(d)];
