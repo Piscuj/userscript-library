@@ -27,6 +27,18 @@
       ]
     },
     {
+      "id": "pomelo-dish-scores",
+      "title": "Pomelo Dish Scores",
+      "summary": "Remember the score you gave each Pomelo dish and show it when the dish is on the menu again.",
+      "tags": ["Pomelo"],
+      "instructions": [
+        "Open any day you have scored in Pomelo, including past days. The script saves each dish’s score, and changing a score updates it.",
+        "When choosing a menu, dishes you have scored show You ★ and your last score on the photo, in the tile, list and table views. Hover over it to see which day the score is from.",
+        "If you have had a dish more than once, the score from the most recent day you ate it is shown.",
+        "Scores are stored in Tampermonkey in this browser only. Dishes are matched by name."
+      ]
+    },
+    {
       "id": "intervals-nutrition-balance",
       "title": "Nutrition Balance",
       "summary": "Show daily calorie balance, weekly calorie and macro averages, and real versus predicted weight change in the Intervals.icu calendar.",
